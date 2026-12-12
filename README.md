@@ -48,7 +48,7 @@ python3 watchlist_radarr.py --dry-run
 python3 watchlist_radarr.py
 ```
 
-`--dry-run` builds the state and shows what would be added, without sending anything to Radarr.
+`--dry-run` shows what would be added without sending anything to Radarr and without writing the state or log file. A movie rejected by Radarr (any HTTP error) is logged and retried on the next run, and the script exits with code 1.
 
 Hourly cron example:
 
@@ -57,6 +57,14 @@ Hourly cron example:
 ```
 
 TV shows in the watchlist (no TMDB movie entry) are skipped.
+
+## Tests
+
+The test suite uses mocks only (no network, no Plex/Radarr needed) and runs with the standard library or pytest:
+
+```sh
+python3 -m unittest discover -s tests
+```
 
 ## License
 

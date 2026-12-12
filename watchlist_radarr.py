@@ -1,7 +1,9 @@
+import html as htmllib
 import json
 import os
 import re
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -50,7 +52,7 @@ DRY_RUN = "--dry-run" in sys.argv
 def log(msg):
     line = f"{datetime.now():%Y-%m-%d %H:%M:%S} {msg}"
     print(line, flush=True)
-    if LOG:
+    if LOG and not DRY_RUN:
         LOG.parent.mkdir(parents=True, exist_ok=True)
         with LOG.open("a") as f:
             f.write(line + "\n")
@@ -84,11 +86,75 @@ def tmdb_for(slug):
     html = fetch("https://letterboxd.com" + slug)
     m = re.search(r'href="[^"]*themoviedb\.org/movie/(\d+)', html)
     title = re.search(r'<meta property="og:title" content="([^"]+)"', html)
-    return (int(m.group(1)) if m else None), (title.group(1) if title else slug)
+    return (int(m.group(1)) if m else None), (htmllib.unescape(title.group(1)) if title else slug)
+
+
+class ConfigError(Exception):
+    pass
+
+
+def load_state():
+    state = json.loads(STATE.read_text()) if STATE.exists() else {}
+    state.setdefault("movies", {})
+    state.setdefault("requested", [])
+    for movie in state["movies"].values():
+        if isinstance(movie.get("title"), str):
+            movie["title"] = htmllib.unescape(movie["title"])
+    return state
+
+
+def save_state(state):
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=STATE.parent, prefix=STATE.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(state, f, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, STATE)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        raise
+
+
+def radarr_targets():
+    profiles = radarr("/api/v3/qualityprofile") or []
+    profile = next((p["id"] for p in profiles if p.get("name") == PROFILE), None)
+    if profile is None:
+        names = ", ".join(p.get("name", "?") for p in profiles) or "none"
+        raise ConfigError(f"quality profile '{PROFILE}' not found in Radarr (available: {names})")
+    root = ROOT_FOLDER
+    if not root:
+        folders = radarr("/api/v3/rootfolder") or []
+        if not folders:
+            raise ConfigError("no root folder configured in Radarr; add one or set RADARR_ROOT_FOLDER")
+        root = folders[0]["path"]
+    tags = []
+    if TAG:
+        tags = [t["id"] for t in radarr("/api/v3/tag") or [] if t.get("label") == TAG]
+        if not tags:
+            log(f"warning: tag '{TAG}' not found in Radarr, adding without tag")
+    return profile, root, tags
+
+
+def http_error_detail(e):
+    try:
+        body = e.read().decode("utf-8", "replace")
+        data = json.loads(body)
+        if isinstance(data, list):
+            body = "; ".join(str(x.get("errorMessage", x)) if isinstance(x, dict) else str(x) for x in data)
+        elif isinstance(data, dict):
+            body = str(data.get("message") or data)
+    except Exception:
+        body = ""
+    return body[:300]
 
 
 def main():
-    state = json.loads(STATE.read_text()) if STATE.exists() else {"movies": {}, "requested": []}
+    state = load_state()
     requested = set(state["requested"])
     slugs = watchlist_slugs()
     if not slugs:
@@ -108,11 +174,15 @@ def main():
             requested.add(movie["tmdb"])
         elif movie["tmdb"] not in requested:
             to_add.append(movie)
-    added = 0
+    added, failed = 0, 0
     if to_add and not DRY_RUN:
-        profile = next(p["id"] for p in radarr("/api/v3/qualityprofile") if p["name"] == PROFILE)
-        root = ROOT_FOLDER or radarr("/api/v3/rootfolder")[0]["path"]
-        tags = [t["id"] for t in radarr("/api/v3/tag") if TAG and t["label"] == TAG]
+        try:
+            profile, root, tags = radarr_targets()
+        except ConfigError as e:
+            log(f"error: {e}")
+            state["requested"] = sorted(requested)
+            save_state(state)
+            return 1
         for movie in to_add:
             try:
                 radarr("/api/v3/movie", {"title": movie["title"], "tmdbId": movie["tmdb"], "qualityProfileId": profile,
@@ -121,18 +191,19 @@ def main():
                 added += 1
                 log(f"added: {movie['title']} (TMDB {movie['tmdb']})")
             except urllib.error.HTTPError as e:
-                if e.code != 400:
-                    log(f"failed {movie['title']}: HTTP {e.code}")
-                    continue
+                failed += 1
+                detail = http_error_detail(e)
+                log(f"failed {movie['title']} (TMDB {movie['tmdb']}): HTTP {e.code}{': ' + detail if detail else ''}")
+                continue
             requested.add(movie["tmdb"])
     if not DRY_RUN:
         state["requested"] = sorted(requested)
-    STATE.parent.mkdir(parents=True, exist_ok=True)
-    STATE.write_text(json.dumps(state, ensure_ascii=False))
+        save_state(state)
     shows = sum(1 for s in slugs if not state["movies"][s]["tmdb"])
     log(f"{len(slugs)} watchlist entries, {len(new)} film pages fetched, {shows} without TMDB movie (shows), "
-        f"{len(to_add)} to add{' (dry run, nothing sent)' if DRY_RUN else ''}, {added} added")
+        f"{len(to_add)} to add{' (dry run, nothing sent)' if DRY_RUN else ''}, {added} added, {failed} failed")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
