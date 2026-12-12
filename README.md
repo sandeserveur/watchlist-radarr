@@ -1,24 +1,24 @@
 # watchlist-radarr
 
-Synchronise une watchlist Letterboxd vers Radarr, sans rien redemander.
+Sync a Letterboxd watchlist to Radarr without ever re-requesting anything.
 
-Alternative légère à Lettarrboxd : un seul fichier Python, aucune dépendance.
+A lightweight alternative to Lettarrboxd: a single Python file with zero dependencies.
 
-## Pourquoi
+## Why
 
-Les outils classiques relisent la page de chaque film et renvoient toute la watchlist à Radarr à chaque passage. Radarr répond alors « déjà ajouté » des milliers de fois par jour.
+Most sync tools re-fetch every film page and push the whole watchlist to Radarr on every run, so Radarr logs thousands of "movie already added" errors a day.
 
-Ce script garde deux choses en mémoire :
-- la correspondance film Letterboxd → identifiant TMDB : chaque page film n'est lue qu'une seule fois ;
-- les films déjà demandés : il compare avec la liste de Radarr avant d'envoyer quoi que ce soit, et n'ajoute que les nouveaux.
+This script remembers two things:
+- the Letterboxd film → TMDB id mapping, so each film page is fetched only once;
+- which movies were already requested. It diffs against Radarr's library before sending anything and only adds new movies.
 
-Un film supprimé de Radarr n'est jamais redemandé, même s'il reste dans la watchlist.
+A movie you delete from Radarr is never requested again, even if it stays in your watchlist.
 
-Pour une watchlist de ~450 films, un passage ordinaire fait une vingtaine de requêtes et dure ~20 s. Le premier passage, lui, lit toutes les pages film à raison d'une par seconde.
+With a ~450-film watchlist, a regular run makes about twenty requests and takes ~20 s. The first run fetches every film page, one per second.
 
-## Installation
+## Setup
 
-Python 3.9 ou plus récent, sans aucun paquet à installer.
+Requires Python 3.9+, with no packages to install.
 
 ```bash
 git clone https://github.com/sandevistan14/watchlist-radarr.git
@@ -26,38 +26,38 @@ cd watchlist-radarr
 cp .env.example .env
 ```
 
-Remplis ensuite le `.env` :
+Then fill in `.env`:
 
-| Variable | Rôle |
+| Variable | Purpose |
 |---|---|
-| `LETTERBOXD_USER` | Pseudo Letterboxd (la watchlist doit être publique) |
-| `RADARR_URL`, `RADARR_API_KEY` | Adresse de Radarr et clé API (Réglages → Général) |
-| `RADARR_QUALITY_PROFILE` | Nom exact du profil de qualité |
-| `RADARR_TAG` | Tag ajouté aux films (facultatif, doit déjà exister) |
-| `RADARR_ROOT_FOLDER` | Dossier racine (par défaut, le premier de Radarr) |
-| `RADARR_MINIMUM_AVAILABILITY` | `announced`, `inCinemas` ou `released` |
-| `RADARR_SEARCH_ON_ADD` | Lancer la recherche à l'ajout (`true`/`false`) |
-| `STATE_FILE` | Fichier mémoire (par défaut `data/etat.json`) |
-| `LOG_FILE` | Journal des ajouts (facultatif) |
-| `LETTERBOXD_DELAY` | Pause entre deux pages Letterboxd, en secondes |
+| `LETTERBOXD_USER` | Letterboxd username (the watchlist must be public) |
+| `RADARR_URL`, `RADARR_API_KEY` | Radarr address and API key (Settings → General) |
+| `RADARR_QUALITY_PROFILE` | Exact quality profile name |
+| `RADARR_TAG` | Tag applied to added movies (optional, must already exist) |
+| `RADARR_ROOT_FOLDER` | Root folder (defaults to Radarr's first one) |
+| `RADARR_MINIMUM_AVAILABILITY` | `announced`, `inCinemas` or `released` |
+| `RADARR_SEARCH_ON_ADD` | Search when adding (`true`/`false`) |
+| `STATE_FILE` | State file (defaults to `data/state.json`) |
+| `LOG_FILE` | Log of added movies (optional) |
+| `LETTERBOXD_DELAY` | Pause between Letterboxd requests, in seconds |
 
-## Utilisation
+## Usage
 
 ```bash
-python3 watchlist_radarr.py --essai
+python3 watchlist_radarr.py --dry-run
 python3 watchlist_radarr.py
 ```
 
-`--essai` remplit la mémoire et affiche ce qui serait ajouté, sans rien envoyer à Radarr.
+`--dry-run` builds the state and shows what would be added, without sending anything to Radarr.
 
-Exemple de tâche cron, toutes les heures :
+Hourly cron example:
 
 ```cron
-20 * * * * flock -n /tmp/watchlist_radarr.lock python3 /chemin/watchlist_radarr.py > /dev/null
+20 * * * * flock -n /tmp/watchlist_radarr.lock python3 /path/to/watchlist_radarr.py > /dev/null
 ```
 
-Les séries présentes dans la watchlist (sans fiche TMDB film) sont ignorées.
+TV shows in the watchlist (no TMDB movie entry) are skipped.
 
-## Licence
+## License
 
 MIT
