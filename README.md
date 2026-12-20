@@ -21,7 +21,7 @@ With a ~450-film watchlist, a regular run makes about twenty requests and takes 
 Requires Python 3.9+, with no packages to install.
 
 ```bash
-git clone https://github.com/sandevistan14/watchlist-radarr.git
+git clone https://github.com/sandeserveur/watchlist-radarr.git
 cd watchlist-radarr
 cp .env.example .env
 ```
