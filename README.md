@@ -56,7 +56,9 @@ Hourly cron example:
 20 * * * * flock -n /tmp/watchlist_radarr.lock python3 /path/to/watchlist_radarr.py > /dev/null
 ```
 
-TV shows in the watchlist (no TMDB movie entry) are skipped.
+TV shows in the watchlist (no TMDB movie entry) are skipped. A film page without any TMDB link is not cached and is fetched again on the next run.
+
+Timeouts, connection errors and HTTP 429/5xx from Letterboxd are retried twice (after 5 s and 30 s). If a request still fails, the run logs a single error line, keeps the film pages already fetched and exits with code 1.
 
 ## Tests
 

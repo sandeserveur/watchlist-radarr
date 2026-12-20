@@ -183,6 +183,72 @@ class MainTest(Base):
             with self.assertRaises(RuntimeError):
                 self.run_main(FakeRadarr())
 
+    def test_tv_page_is_cached_without_tmdb(self):
+        pages = dict(FILM_HTML, **{"/film/two/": '<a href="https://www.themoviedb.org/tv/303/">'})
+        with mock.patch.dict(FILM_HTML, pages):
+            fake = FakeRadarr()
+            self.assertEqual(self.run_main(fake), 0)
+        self.assertEqual([p["tmdbId"] for p in fake.posts], [101])
+        self.assertIsNone(self.saved()["movies"]["/film/two/"]["tmdb"])
+
+    def test_page_without_tmdb_link_is_retried_next_run(self):
+        with mock.patch.dict(FILM_HTML, {"/film/two/": "<html>challenge</html>"}):
+            fake = FakeRadarr()
+            self.assertEqual(self.run_main(fake), 1)
+        self.assertNotIn("/film/two/", self.saved()["movies"])
+        self.assertIn("no TMDB link on /film/two/", self.logfile.read_text())
+        fake = FakeRadarr()
+        self.assertEqual(self.run_main(fake), 0)
+        self.assertEqual([p["tmdbId"] for p in fake.posts], [202])
+
+    def test_network_failure_keeps_fetched_pages_and_logs_one_line(self):
+        def flaky(url):
+            if url.endswith("/film/two/"):
+                raise TimeoutError("The read operation timed out")
+            return fake_fetch(url)
+        fake = FakeRadarr()
+        with mock.patch.object(wr, "fetch", side_effect=flaky):
+            self.assertEqual(self.run_main(fake), 1)
+        self.assertEqual(fake.posts, [])
+        self.assertEqual(set(self.saved()["movies"]), {"/film/one/"})
+        self.assertIn("error: request failed: The read operation timed out", self.logfile.read_text())
+
+    def test_radarr_unreachable_is_logged(self):
+        def down(path, payload=None):
+            raise urllib.error.URLError("Connection refused")
+        self.assertEqual(self.run_main(down), 1)
+        self.assertIn("error: request failed:", self.logfile.read_text())
+
+
+class FetchTest(unittest.TestCase):
+    def response(self, body):
+        resp = mock.Mock()
+        resp.read.return_value = body
+        return resp
+
+    def test_transient_errors_are_retried(self):
+        calls = [TimeoutError("slow"), http_error(503), self.response(b"ok")]
+        with mock.patch.object(wr.urllib.request, "urlopen", side_effect=calls) as urlopen, \
+                mock.patch.object(wr.time, "sleep") as sleep:
+            self.assertEqual(wr.fetch("https://letterboxd.com/x/"), "ok")
+        self.assertEqual(urlopen.call_count, 3)
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], list(wr.RETRY_DELAYS))
+
+    def test_gives_up_after_last_retry(self):
+        with mock.patch.object(wr.urllib.request, "urlopen", side_effect=TimeoutError("slow")) as urlopen, \
+                mock.patch.object(wr.time, "sleep"):
+            with self.assertRaises(TimeoutError):
+                wr.fetch("https://letterboxd.com/x/")
+        self.assertEqual(urlopen.call_count, len(wr.RETRY_DELAYS) + 1)
+
+    def test_not_found_is_not_retried(self):
+        with mock.patch.object(wr.urllib.request, "urlopen", side_effect=http_error(404)) as urlopen, \
+                mock.patch.object(wr.time, "sleep") as sleep:
+            with self.assertRaises(urllib.error.HTTPError):
+                wr.fetch("https://letterboxd.com/x/")
+        self.assertEqual(urlopen.call_count, 1)
+        sleep.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

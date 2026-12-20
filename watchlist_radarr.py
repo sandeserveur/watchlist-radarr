@@ -47,6 +47,8 @@ LOG = Path(os.environ["LOG_FILE"]) if os.environ.get("LOG_FILE") else None
 DELAY = float(os.environ.get("LETTERBOXD_DELAY", "1"))
 UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"}
 DRY_RUN = "--dry-run" in sys.argv
+RETRY_DELAYS = (5, 30)
+TRANSIENT_HTTP = {429, 500, 502, 503, 504}
 
 
 def log(msg):
@@ -58,9 +60,21 @@ def log(msg):
             f.write(line + "\n")
 
 
+def transient(e):
+    if isinstance(e, urllib.error.HTTPError):
+        return e.code in TRANSIENT_HTTP
+    return isinstance(e, (urllib.error.URLError, TimeoutError, ConnectionError))
+
+
 def fetch(url):
     req = urllib.request.Request(url, headers=UA)
-    return urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "replace")
+    for delay in (*RETRY_DELAYS, None):
+        try:
+            return urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "replace")
+        except Exception as e:
+            if delay is None or not transient(e):
+                raise
+            time.sleep(delay)
 
 
 def radarr(path, payload=None):
@@ -82,15 +96,21 @@ def watchlist_slugs():
     return list(dict.fromkeys(slugs))
 
 
+class ConfigError(Exception):
+    pass
+
+
+class UnknownPage(Exception):
+    pass
+
+
 def tmdb_for(slug):
     html = fetch("https://letterboxd.com" + slug)
     m = re.search(r'href="[^"]*themoviedb\.org/movie/(\d+)', html)
+    if not m and not re.search(r'href="[^"]*themoviedb\.org/tv/\d+', html):
+        raise UnknownPage(slug)
     title = re.search(r'<meta property="og:title" content="([^"]+)"', html)
     return (int(m.group(1)) if m else None), (htmllib.unescape(title.group(1)) if title else slug)
-
-
-class ConfigError(Exception):
-    pass
 
 
 def load_state():
@@ -153,22 +173,46 @@ def http_error_detail(e):
     return body[:300]
 
 
+def fetch_new(state, new):
+    unknown = 0
+    try:
+        for s in new:
+            try:
+                tmdb, title = tmdb_for(s)
+            except UnknownPage:
+                unknown += 1
+                log(f"warning: no TMDB link on {s}, will retry next run")
+            else:
+                state["movies"][s] = {"tmdb": tmdb, "title": title}
+            time.sleep(DELAY)
+    except Exception:
+        if not DRY_RUN:
+            save_state(state)
+        raise
+    return unknown
+
+
 def main():
+    try:
+        return run()
+    except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+        log(f"error: request failed: {e}")
+        return 1
+
+
+def run():
     state = load_state()
     requested = set(state["requested"])
     slugs = watchlist_slugs()
     if not slugs:
         raise RuntimeError("empty watchlist or unreadable Letterboxd page")
     new = [s for s in slugs if s not in state["movies"]]
-    for s in new:
-        tmdb, title = tmdb_for(s)
-        state["movies"][s] = {"tmdb": tmdb, "title": title}
-        time.sleep(DELAY)
+    unknown = fetch_new(state, new)
     in_radarr = {m["tmdbId"] for m in radarr("/api/v3/movie")}
     to_add = []
     for s in slugs:
-        movie = state["movies"][s]
-        if not movie["tmdb"]:
+        movie = state["movies"].get(s)
+        if not movie or not movie["tmdb"]:
             continue
         if movie["tmdb"] in in_radarr:
             requested.add(movie["tmdb"])
@@ -199,10 +243,10 @@ def main():
     if not DRY_RUN:
         state["requested"] = sorted(requested)
         save_state(state)
-    shows = sum(1 for s in slugs if not state["movies"][s]["tmdb"])
+    shows = sum(1 for s in slugs if s in state["movies"] and not state["movies"][s]["tmdb"])
     log(f"{len(slugs)} watchlist entries, {len(new)} film pages fetched, {shows} without TMDB movie (shows), "
         f"{len(to_add)} to add{' (dry run, nothing sent)' if DRY_RUN else ''}, {added} added, {failed} failed")
-    return 1 if failed else 0
+    return 1 if failed or unknown else 0
 
 
 if __name__ == "__main__":
