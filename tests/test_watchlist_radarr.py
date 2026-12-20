@@ -220,6 +220,37 @@ class MainTest(Base):
         self.assertIn("error: request failed:", self.logfile.read_text())
 
 
+class SummaryLogTest(Base):
+    def summaries(self):
+        return [line for line in self.logfile.read_text().splitlines() if "watchlist entries" in line]
+
+    def test_quiet_run_is_not_logged_twice_a_day(self):
+        fake = FakeRadarr()
+        self.run_main(fake)
+        self.run_main(fake)
+        self.run_main(fake)
+        self.assertEqual(len(self.summaries()), 1)
+        self.assertEqual(self.saved()["last_summary"], f"{wr.datetime.now():%Y-%m-%d}")
+
+    def test_quiet_run_is_logged_once_on_a_new_day(self):
+        fake = FakeRadarr()
+        self.run_main(fake)
+        state = self.saved()
+        state["last_summary"] = "2000-01-01"
+        self.state.write_text(json.dumps(state))
+        self.run_main(fake)
+        self.run_main(fake)
+        self.assertEqual(len(self.summaries()), 2)
+
+    def test_run_with_something_to_add_is_always_logged(self):
+        self.run_main(FakeRadarr())
+        state = self.saved()
+        state["requested"] = []
+        self.state.write_text(json.dumps(state))
+        self.run_main(FakeRadarr())
+        self.assertEqual(len(self.summaries()), 2)
+
+
 class FetchTest(unittest.TestCase):
     def response(self, body):
         resp = mock.Mock()

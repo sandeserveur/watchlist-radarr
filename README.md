@@ -38,7 +38,7 @@ Then fill in `.env`:
 | `RADARR_MINIMUM_AVAILABILITY` | `announced`, `inCinemas` or `released` |
 | `RADARR_SEARCH_ON_ADD` | Search when adding (`true`/`false`) |
 | `STATE_FILE` | State file (defaults to `data/state.json`) |
-| `LOG_FILE` | Log of added movies (optional) |
+| `LOG_FILE` | Log file (optional): additions, failures, errors, and the run summary when something happened or once a day |
 | `LETTERBOXD_DELAY` | Pause between Letterboxd requests, in seconds |
 
 ## Usage

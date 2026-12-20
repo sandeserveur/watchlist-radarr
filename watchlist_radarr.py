@@ -51,10 +51,10 @@ RETRY_DELAYS = (5, 30)
 TRANSIENT_HTTP = {429, 500, 502, 503, 504}
 
 
-def log(msg):
+def log(msg, to_file=True):
     line = f"{datetime.now():%Y-%m-%d %H:%M:%S} {msg}"
     print(line, flush=True)
-    if LOG and not DRY_RUN:
+    if LOG and to_file and not DRY_RUN:
         LOG.parent.mkdir(parents=True, exist_ok=True)
         with LOG.open("a") as f:
             f.write(line + "\n")
@@ -240,12 +240,16 @@ def run():
                 log(f"failed {movie['title']} (TMDB {movie['tmdb']}): HTTP {e.code}{': ' + detail if detail else ''}")
                 continue
             requested.add(movie["tmdb"])
+    shows = sum(1 for s in slugs if s in state["movies"] and not state["movies"][s]["tmdb"])
+    today = f"{datetime.now():%Y-%m-%d}"
+    eventful = bool(new or to_add or unknown)
+    log(f"{len(slugs)} watchlist entries, {len(new)} film pages fetched, {shows} without TMDB movie (shows), "
+        f"{len(to_add)} to add{' (dry run, nothing sent)' if DRY_RUN else ''}, {added} added, {failed} failed",
+        to_file=eventful or state.get("last_summary") != today)
     if not DRY_RUN:
         state["requested"] = sorted(requested)
+        state["last_summary"] = today
         save_state(state)
-    shows = sum(1 for s in slugs if s in state["movies"] and not state["movies"][s]["tmdb"])
-    log(f"{len(slugs)} watchlist entries, {len(new)} film pages fetched, {shows} without TMDB movie (shows), "
-        f"{len(to_add)} to add{' (dry run, nothing sent)' if DRY_RUN else ''}, {added} added, {failed} failed")
     return 1 if failed or unknown else 0
 
 
